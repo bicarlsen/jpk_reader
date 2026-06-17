@@ -27,12 +27,13 @@ pub mod v2_0 {
         v2_0 as dataset,
         v2_0::DatasetReader,
     };
+    use derive_more::derive;
     use polars::{
         prelude::{self as pl, ChunkFull, IntoColumn},
         series::IntoSeries,
     };
     use rayon::prelude::*;
-    use std::{fs, io, iter, path::PathBuf};
+    use std::{collections::HashMap, fs, io, iter, path::PathBuf};
 
     const DATASET_DATA_FILE_PROPERTY_VALUE: &str = "spm-forcefile";
     const DATASET_TYPE_PROPERTY_VALUE: &str = "voltage-spectroscopy-segment-series";
@@ -138,8 +139,6 @@ pub mod v2_0 {
     /// Read a single voltage spectroscopy (`.jpk-voltage-ramp`) file.
     #[derive(derive_more::Deref)]
     pub struct FileReader {
-        path: PathBuf,
-        #[deref]
         inner: Reader<fs::File>,
     }
 
@@ -158,30 +157,19 @@ pub mod v2_0 {
                     error: crate::dataset::error::Dataset::OpenArchive(err),
                 })?;
             let inner = Reader::new(archive)?;
-            Ok(Self { path, inner })
+            Ok(Self { inner })
         }
 
         /// Create a new file reader with an archive.
-        ///
-        /// # Safety
-        /// + It is left to the user to ensure that `path` and `archive` coincide.
-        pub unsafe fn new_with_archive(
-            path: impl Into<PathBuf>,
+        pub fn new_with_archive(
             archive: zip::ZipArchive<fs::File>,
         ) -> Result<Self, crate::dataset::error::Error<crate::dataset::error::Dataset>> {
             let inner = Reader::new(archive)?;
-            Ok(Self {
-                path: path.into(),
-                inner,
-            })
-        }
-
-        pub fn path(&self) -> &PathBuf {
-            &self.path
+            Ok(Self { inner })
         }
 
         /// Loads data from all segments and all channels.
-        pub fn load_data_all(
+        pub fn load_data(
             &mut self,
         ) -> Result<pl::DataFrame, crate::dataset::error::Error<error::DataFile>> {
             let segments_count =
@@ -284,79 +272,100 @@ pub mod v2_0 {
         }
     }
 
-    pub fn load_files(
-        paths: &Vec<PathBuf>,
-    ) -> Result<pl::DataFrame, crate::dataset::error::Error<error::DataCollection>> {
-        let data = paths
-            .into_par_iter()
-            .map(|path| {
-                let mut reader =
-                    FileReader::new(path.clone()).map_err(|err| err.map_err(Into::into))?;
-                let data = reader
-                    .load_data_all()
-                    .map_err(|err| err.map_err(Into::into))?;
-                let xy = reader
-                    .position()
-                    .map_err(|err| crate::dataset::error::Error {
-                        paths: vec![reader.path().clone()],
-                        error: error::DataFile::Property(err).into(),
-                    })?;
+    /// A collection of voltage spectroscopy files (`.jpk-voltage-ramp`).
+    #[derive(derive::Deref)]
+    pub struct DirReader {
+        inner: HashMap<PathBuf, FileReader>,
+    }
 
-                Ok((xy, data))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if data.len() == 0 {
-            return Ok(pl::DataFrame::empty());
+    impl DirReader {
+        pub fn new(
+            paths: Vec<PathBuf>,
+        ) -> Result<Self, crate::dataset::error::Error<error::DataCollection>> {
+            let readers = paths
+                .into_par_iter()
+                .map(|path| {
+                    FileReader::new(path.clone())
+                        .map(|reader| (path, reader))
+                        .map_err(|err| err.map_err(Into::into))
+                })
+                .collect::<Result<_, _>>()?;
+
+            Ok(Self { inner: readers })
         }
 
-        let (idx, df) = data.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
-        let (xcols, ycols) = idx
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (x, y))| {
-                let length = df[idx].height();
-                let xcol = pl::Column::new_scalar(
-                    "x".into(),
-                    pl::Scalar::new(pl::DataType::Float64, x.into()),
-                    length,
-                );
-                let ycol = pl::Column::new_scalar(
-                    "y".into(),
-                    pl::Scalar::new(pl::DataType::Float64, y.into()),
-                    length,
-                );
-                (xcol, ycol)
-            })
-            .unzip::<_, _, Vec<_>, Vec<_>>();
+        pub fn load_data(
+            &mut self,
+        ) -> Result<pl::DataFrame, crate::dataset::error::Error<error::DataCollection>> {
+            if self.inner.len() == 0 {
+                return Ok(pl::DataFrame::empty());
+            }
 
-        let xcol = xcols
-            .into_iter()
-            .reduce(|mut acc, elm| {
-                acc.append_owned(elm).unwrap();
-                acc
-            })
-            .expect("at least one x col should exist");
+            let data = self
+                .inner
+                .iter_mut()
+                .map(|(path, reader)| {
+                    let data = reader.load_data().map_err(|err| err.map_err(Into::into))?;
+                    let xy = reader
+                        .position()
+                        .map_err(|err| crate::dataset::error::Error {
+                            paths: vec![path.clone()],
+                            error: error::DataFile::Property(err).into(),
+                        })?;
 
-        let ycol = ycols
-            .into_iter()
-            .reduce(|mut acc, elm| {
-                acc.append_owned(elm).unwrap();
-                acc
-            })
-            .expect("at least one y col should exist");
+                    Ok((xy, data))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
 
-        let mut df = df
-            .into_iter()
-            .reduce(|mut acc, elm| {
-                acc.vstack_mut_owned(elm).unwrap();
-                acc
-            })
-            .expect("at least one data frame should exist");
+            let (idx, df) = data.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+            let (xcols, ycols) = idx
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (x, y))| {
+                    let length = df[idx].height();
+                    let xcol = pl::Column::new_scalar(
+                        "x".into(),
+                        pl::Scalar::new(pl::DataType::Float64, x.into()),
+                        length,
+                    );
+                    let ycol = pl::Column::new_scalar(
+                        "y".into(),
+                        pl::Scalar::new(pl::DataType::Float64, y.into()),
+                        length,
+                    );
+                    (xcol, ycol)
+                })
+                .unzip::<_, _, Vec<_>, Vec<_>>();
 
-        df.with_column(xcol).unwrap();
-        df.with_column(ycol).unwrap();
+            let xcol = xcols
+                .into_iter()
+                .reduce(|mut acc, elm| {
+                    acc.append_owned(elm).unwrap();
+                    acc
+                })
+                .expect("at least one x col should exist");
 
-        Ok(df)
+            let ycol = ycols
+                .into_iter()
+                .reduce(|mut acc, elm| {
+                    acc.append_owned(elm).unwrap();
+                    acc
+                })
+                .expect("at least one y col should exist");
+
+            let mut df = df
+                .into_iter()
+                .reduce(|mut acc, elm| {
+                    acc.vstack_mut_owned(elm).unwrap();
+                    acc
+                })
+                .expect("at least one data frame should exist");
+
+            df.with_column(xcol).unwrap();
+            df.with_column(ycol).unwrap();
+
+            Ok(df)
+        }
     }
 
     pub mod error {

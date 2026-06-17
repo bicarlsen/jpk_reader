@@ -19,18 +19,12 @@ pub mod export {
             ))
         })?;
 
-        let mut df = reader.load_data_all().map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "could not load data of {:?}: {err:?}",
-                reader.path()
-            ))
+        let mut df = reader.load_data().map_err(|err| {
+            PyRuntimeError::new_err(format!("could not load data of {:?}: {err:?}", path))
         })?;
 
         let (x, y) = reader.position().map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "could not get xy position of {:?}: {err:?}",
-                reader.path()
-            ))
+            PyRuntimeError::new_err(format!("could not get xy position of {:?}: {err:?}", path))
         })?;
 
         let length = df.height();
@@ -66,7 +60,10 @@ pub mod export {
             })
             .collect::<Vec<_>>();
 
-        let df = jpk::load_files(&paths)
+        let mut reader = jpk::DirReader::new(paths)
+            .map_err(|err| PyRuntimeError::new_err(format!("could not load data: {err:?}")))?;
+        let df = reader
+            .load_data()
             .map_err(|err| PyRuntimeError::new_err(format!("could not load data: {err:?}")))?;
         Ok(PyDataFrame(df))
     }

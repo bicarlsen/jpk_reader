@@ -173,19 +173,6 @@ where
         self.lcd_info.get(index as usize)
     }
 
-    // /// # Notes
-    // /// + Loads the segment's properties file.
-    // pub fn channel_info(
-    //     &mut self,
-    //     segment_path: impl AsRef<Path>,
-    //     channel: impl AsRef<str>,
-    // ) -> Result<properties::channel::Info, error::ChannelInfo> {
-    //     let channel = channel.as_ref();
-    //     let properties = self.segment_properties(segment_path)?;
-    //     let info = properties.channel_info(channel)?;
-    //     Ok(info)
-    // }
-
     /// Get data for the given segment channel.
     /// Data is converted from raw values using lcd info.
     ///

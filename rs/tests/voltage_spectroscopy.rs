@@ -8,7 +8,7 @@ const COLLECTION_DIR: &str = "../data/voltage-spectroscopy/collection";
 fn voltage_spectroscopy_load_data() {
     let data_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(DATA_FILE);
     let mut reader = jpk::FileReader::new(data_path).unwrap();
-    let df = reader.load_data_all().unwrap();
+    let df = reader.load_data().unwrap();
     eprintln!("{:?}", df.head(Some(10)));
 }
 
@@ -26,6 +26,7 @@ fn voltage_spectroscopy_load_files() {
         })
         .collect::<Vec<_>>();
 
-    let df = jpk::load_files(&paths).unwrap();
+    let mut reader = jpk::DirReader::new(paths).unwrap();
+    let df = reader.load_data().unwrap();
     eprintln!("{:?}", df.head(Some(10)));
 }

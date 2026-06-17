@@ -123,8 +123,11 @@ pub mod error {
 
     #[derive(Debug)]
     pub enum Dataset {
+        /// Could not open the zip archive.
         OpenArchive(zip::result::ZipError),
+        /// Could not read the zip archive.
         Zip(zip::result::ZipError),
+        /// Could not read the dataset.
         InvalidFormat { cause: String },
     }
 }
