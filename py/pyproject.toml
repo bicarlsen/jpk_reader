@@ -19,3 +19,7 @@ dependencies = ["polars"]
 Issues = "https://github.com/bicarlsen/jpk_reader/issues"
 Source = "https://github.com/bicarlsen/jpk_reader"
 Homepage = "https://github.com/bicarlsen/jpk_reader"
+
+[tool.maturin]
+python-source = "python"
+module-name = "jpk_reader_rs.jpk_reader_rs"

@@ -61,9 +61,14 @@ impl DatasetType {
     ///
     /// e.g. If the path is a file ending in `.jpk-voltage-ramp` this will guess it
     /// is a `VoltageSpectroscopy` dataset.
-    /// If the path is a directory containing only `.jpk-voltage-ramp` files, this will guess
-    /// if is a `VoltageSpectroscopyCollection` dataset.
+    /// If the path is a directory containing `.jpk-voltage-ramp` as the only known extension, this will guess
+    /// it is a `VoltageSpectroscopyCollection` dataset.
     pub fn from_fs(path: impl AsRef<Path>) -> Result<Option<DatasetType>, io::Error> {
+        const KNOWN_EXTENSIONS: [&str; 2] = [
+            qi_map::QI_MAP_FILE_EXT,
+            voltage_spectroscopy::VOLTAGE_SPECTROSCOPY_FILE_EXT,
+        ];
+
         let path = path.as_ref();
         if path.is_file() {
             if voltage_spectroscopy::validate_path(&path) {
@@ -75,10 +80,17 @@ impl DatasetType {
             }
         } else if path.is_dir() {
             let dir_walker = fs::read_dir(&path)?;
+            let recognized_paths = dir_walker
+                .into_iter()
+                .filter_map(|entry| entry.ok())
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    let ext = path.extension()?.to_str()?;
+                    (path.is_file() && KNOWN_EXTENSIONS.contains(&ext)).then_some(path)
+                });
             let mut maybe_voltage_spectroscopy_collection = true;
-            for file in dir_walker {
-                let file = file?;
-                if !voltage_spectroscopy::validate_path(file.path()) {
+            for path in recognized_paths {
+                if !voltage_spectroscopy::validate_path(path) {
                     maybe_voltage_spectroscopy_collection = false;
                 }
             }

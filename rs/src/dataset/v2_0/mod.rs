@@ -1,6 +1,7 @@
 //! Dataset reader for JPK file format version 2.0.
 
 use std::{
+    borrow::Cow,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::Arc,
@@ -262,8 +263,8 @@ impl<R> crate::ArchiveReader for DatasetReader<R>
 where
     R: io::Read + io::Seek,
 {
-    fn files(&self) -> Vec<&str> {
-        self.archive.file_names().collect()
+    fn files(&self) -> Vec<Cow<'_, str>> {
+        self.archive.file_names().filter_map(|f| f.ok()).collect()
     }
 
     fn len(&self) -> usize {

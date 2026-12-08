@@ -11,6 +11,8 @@ use std::{
     path::Path,
 };
 
+pub const SCOPE_FILE_EXT: &str = "out";
+
 pub fn load_data(uri: impl AsRef<Path>) -> PolarsResult<LazyFrame> {
     const COMMENT_PREFIX: &str = "#";
     const COLUMNS_LINE_KEY: &str = "# columns: ";
@@ -36,7 +38,7 @@ pub fn load_data(uri: impl AsRef<Path>) -> PolarsResult<LazyFrame> {
 
     let Some(labels) = labels else {
         let uri_str = uri.as_os_str().to_str().unwrap();
-        let reader = LazyCsvReader::new(PlPath::new(uri_str))
+        let reader = LazyCsvReader::new(PlRefPath::new(uri_str))
             .with_comment_prefix(Some(PlSmallStr::from_str(COMMENT_PREFIX)))
             .with_separator(FIELD_SEPARATOR_BYTE);
 
@@ -78,7 +80,7 @@ pub fn load_data(uri: impl AsRef<Path>) -> PolarsResult<LazyFrame> {
         .map(|(label, data)| Column::new(label.into(), data))
         .collect::<Vec<_>>();
 
-    let df = DataFrame::new(cols).unwrap();
+    let df = DataFrame::new_infer_height(cols).unwrap();
     Ok(df.lazy())
 }
 

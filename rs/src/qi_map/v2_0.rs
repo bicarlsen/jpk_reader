@@ -351,9 +351,11 @@ where
                     crate::dataset::error::Error<dataset::error::CollectionData>,
                 >>()?;
 
-        let df = pl::DataFrame::new(columns).map_err(|err| crate::dataset::error::Error {
-            paths: vec![segment_path.as_ref().to_path_buf()],
-            error: err.into(),
+        let df = pl::DataFrame::new_infer_height(columns).map_err(|err| {
+            crate::dataset::error::Error {
+                paths: vec![segment_path.as_ref().to_path_buf()],
+                error: err.into(),
+            }
         })?;
         Ok(df)
     }

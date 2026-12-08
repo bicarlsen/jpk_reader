@@ -1,6 +1,7 @@
 use pyo3::prelude::*;
 
 mod qi_map;
+pub mod scan;
 pub mod scope;
 pub mod voltage_spectroscopy;
 
@@ -9,6 +10,9 @@ pub mod voltage_spectroscopy;
 mod jpk_reader_rs {
     #[pymodule_export(name = "qi_map")]
     use super::qi_map::export as qi_map;
+
+    #[pymodule_export(name = "scan")]
+    use super::scan::export as scan;
 
     #[pymodule_export(name = "scope")]
     use super::scope::export as scope;

@@ -4,7 +4,7 @@ use std::path::Path;
 
 pub const VOLTAGE_SPECTROSCOPY_FILE_EXT: &str = "jpk-voltage-ramp";
 
-/// Check if the given path matches the epxected naming for a voltage spectroscopy dataset file.
+/// Check if the given path matches the expected naming for a voltage spectroscopy dataset file.
 pub fn validate_path(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
     if !path.is_file() {
@@ -266,7 +266,7 @@ pub mod v2_0 {
                 .collect::<Vec<_>>();
 
             let df = iter::once(seg_col).chain(data_cols).collect();
-            let df = pl::DataFrame::new(df)
+            let df = pl::DataFrame::new_infer_height(df)
                 .map_err(|err| crate::dataset::error::Error::new(err.into()))?;
             Ok(df)
         }

@@ -42,7 +42,7 @@ impl QIMapReader {
         Ok(self.inner.len())
     }
 
-    fn files(&self) -> PyResult<Vec<&str>> {
+    fn files(&self) -> PyResult<Vec<Cow<'_, str>>> {
         const SEPARATOR: &str = "/";
         let mut files = self.inner.files();
         let max_digits = files.len().ilog10() + 2;
