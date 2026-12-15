@@ -74,6 +74,16 @@ class ScanMetadata:
     """General properties of the instrument and measurement,
     e.g. `cantilever-calibration-info.spring-constant` -> `4.06831 N/m`."""
 
+    def property_group(self, prefix: str) -> dict[str, str]:
+        """Properties under `prefix`, keyed relative to it.
+
+        `prefix` is a dotted key path, e.g. `cantilever-calibration-info`
+        matches the keys `cantilever-calibration-info.<rest>`, which are returned as `<rest>`.
+        A trailing `.` on `prefix` is ignored.
+        A key equal to `prefix` itself is not included.
+        An empty `prefix` matches all keys.
+        """
+
 class CantileverMetadata:
     comment: Optional[str]
     spring_constant: Optional[float]
@@ -92,6 +102,16 @@ class FeedbackMetadata:
     settings: FeedbackSettings
     properties: dict[str, str]
     """Feedback properties, e.g. `adjust-baseline-feedback-settings.enabled` -> `true`."""
+
+    def property_group(self, prefix: str) -> dict[str, str]:
+        """Properties under `prefix`, keyed relative to it.
+
+        `prefix` is a dotted key path, e.g. `setpoint-feedback-settings`
+        matches the keys `setpoint-feedback-settings.<rest>`, which are returned as `<rest>`.
+        A trailing `.` on `prefix` is ignored.
+        A key equal to `prefix` itself is not included.
+        An empty `prefix` matches all keys.
+        """
 
 class FeedbackSettings:
     """Mode dependent feedback settings."""
@@ -166,6 +186,16 @@ class ChannelMetadata:
 
     def default_calibration_slot(self) -> Optional[CalibrationSlot]:
         """The default calibration slot."""
+
+    def property_group(self, prefix: str) -> dict[str, str]:
+        """Properties under `prefix`, keyed relative to it.
+
+        `prefix` is a dotted key path, e.g. `channel`
+        matches the keys `channel.<rest>`, which are returned as `<rest>`.
+        A trailing `.` on `prefix` is ignored.
+        A key equal to `prefix` itself is not included.
+        An empty `prefix` matches all keys.
+        """
 
 class CalibrationSlot:
     """A calibration of a channel's raw data."""

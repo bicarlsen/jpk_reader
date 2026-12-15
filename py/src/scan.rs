@@ -24,9 +24,7 @@ pub mod export {
     }
 
     debug_repr!(
-        ScanMetadata,
         CantileverMetadata,
-        FeedbackMetadata,
         ApproachMetadata,
         TipsaverMetadata,
         GridMetadata,
@@ -127,6 +125,20 @@ pub mod export {
         properties: HashMap<String, String>,
     }
 
+    #[pymethods]
+    impl ScanMetadata {
+        /// Properties under `prefix`, keyed relative to it.
+        /// e.g. `cantilever-calibration-info` matches `cantilever-calibration-info.<rest>`,
+        /// returned as `<rest>`.
+        fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+            scan::property_group(&self.properties, prefix)
+        }
+
+        fn __repr__(&self) -> String {
+            format!("{self:?}")
+        }
+    }
+
     impl From<scan::ScanMetadata> for ScanMetadata {
         fn from(value: scan::ScanMetadata) -> Self {
             Self {
@@ -187,6 +199,20 @@ pub mod export {
         setpoint: Option<f64>,
         settings: FeedbackSettings,
         properties: HashMap<String, String>,
+    }
+
+    #[pymethods]
+    impl FeedbackMetadata {
+        /// Properties under `prefix`, keyed relative to it.
+        /// e.g. `cantilever-calibration-info` matches `cantilever-calibration-info.<rest>`,
+        /// returned as `<rest>`.
+        fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+            scan::property_group(&self.properties, prefix)
+        }
+
+        fn __repr__(&self) -> String {
+            format!("{self:?}")
+        }
     }
 
     impl From<scan::FeedbackMetadata> for FeedbackMetadata {
@@ -352,6 +378,12 @@ pub mod export {
         /// The default calibration slot.
         fn default_calibration_slot(&self) -> Option<CalibrationSlot> {
             self.slot(self.default_slot.as_deref()?)
+        }
+
+        /// Properties under `prefix`, keyed relative to it.
+        /// e.g. `channel` matches `channel.<rest>`, returned as `<rest>`.
+        fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+            scan::property_group(&self.properties, prefix)
         }
 
         fn __repr__(&self) -> String {

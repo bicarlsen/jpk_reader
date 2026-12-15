@@ -211,6 +211,14 @@ pub struct FeedbackMetadata {
     pub properties: HashMap<String, String>,
 }
 
+impl FeedbackMetadata {
+    /// Properties under `prefix`, keyed relative to it.
+    /// See [`property_group`].
+    pub fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+        property_group(&self.properties, prefix)
+    }
+}
+
 /// Mode dependent feedback settings.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FeedbackSettings {
@@ -281,6 +289,12 @@ pub struct ScanRateMetadata {
 }
 
 impl ScanMetadata {
+    /// Properties under `prefix`, keyed relative to it.
+    /// See [`property_group`].
+    pub fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+        property_group(&self.properties, prefix)
+    }
+
     /// Read the scan metadata from page 0.
     /// Leaves the decoder positioned at page 0.
     pub fn read<R>(decoder: &mut Decoder<R>) -> PolarsResult<Self>
@@ -414,7 +428,7 @@ where
         self.value(tag)?.map(value_to_f64).transpose()
     }
 
-    /// Read a block of `key : value` lines.
+    /// Read a block of Java properties.
     fn properties(&mut self, tag: u16) -> PolarsResult<HashMap<String, String>> {
         Ok(self
             .string(tag)?
@@ -423,19 +437,120 @@ where
     }
 }
 
-/// Parse `key : value` lines.
-/// Java properties escapes in values are decoded.
-fn parse_properties(text: &str) -> HashMap<String, String> {
-    text.lines()
-        .filter_map(|line| line.split_once(" : "))
-        .map(|(key, value)| (key.trim().to_string(), unescape(value.trim())))
+/// Properties under `prefix`, keyed relative to it.
+///
+/// `prefix` is a dotted key path, e.g. `cantilever-calibration-info`,
+/// matching the keys `cantilever-calibration-info.<rest>`, which are returned as `<rest>`.
+/// A trailing `.` on `prefix` is ignored.
+/// A key equal to `prefix` itself is not included.
+/// An empty `prefix` matches all keys.
+pub fn property_group<'a>(
+    properties: &'a HashMap<String, String>,
+    prefix: &str,
+) -> HashMap<&'a str, &'a str> {
+    let prefix = prefix.strip_suffix('.').unwrap_or(prefix);
+    properties
+        .iter()
+        .filter_map(|(key, value)| {
+            let rest = if prefix.is_empty() {
+                key.as_str()
+            } else {
+                key.strip_prefix(prefix)?.strip_prefix('.')?
+            };
+            Some((rest, value.as_str()))
+        })
         .collect()
 }
 
+/// Parse text in the Java properties format, as `java.util.Properties::load` does.
+///
+/// + Lines end with `\n`, `\r`, or `\r\n`.
+/// + Blank lines, and lines whose first non-whitespace character is `#` or `!`, are ignored.
+/// + A line ending in an odd number of `\` continues on the next line,
+///   with the next line's leading whitespace removed.
+/// + The key ends at the first unescaped `=`, `:`, or whitespace.
+///   Whitespace around the separator is skipped.
+///   The rest of the line, including trailing whitespace, is the value.
+/// + Escapes are decoded in keys and values, see [`unescape`].
+/// + If a key repeats, the last value is kept.
+fn parse_properties(text: &str) -> HashMap<String, String> {
+    let text = text.replace("\r\n", "\n");
+    let mut lines = text.split(['\n', '\r']);
+    let mut properties = HashMap::new();
+    while let Some(line) = lines.next() {
+        let mut line = line.trim_start_matches(PROPERTIES_WHITESPACE);
+        if line.is_empty() || line.starts_with(['#', '!']) {
+            continue;
+        }
+
+        let mut logical = String::new();
+        loop {
+            let trailing_backslashes = line.len() - line.trim_end_matches('\\').len();
+            if trailing_backslashes % 2 == 0 {
+                logical.push_str(line);
+                break;
+            }
+
+            logical.push_str(&line[..line.len() - 1]);
+            match lines.next() {
+                Some(next) => line = next.trim_start_matches(PROPERTIES_WHITESPACE),
+                None => break,
+            }
+        }
+
+        let (key, value) = split_property(&logical);
+        properties.insert(unescape(key), unescape(value));
+    }
+
+    properties
+}
+
+/// Whitespace as defined by the Java properties format.
+const PROPERTIES_WHITESPACE: [char; 3] = [' ', '\t', '\x0c'];
+
+/// Split a logical properties line, without leading whitespace, into its raw key and value.
+fn split_property(line: &str) -> (&str, &str) {
+    let mut escaped = false;
+    for (idx, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+
+        match c {
+            '\\' => escaped = true,
+            '=' | ':' => {
+                let value = line[idx + 1..].trim_start_matches(PROPERTIES_WHITESPACE);
+                return (&line[..idx], value);
+            }
+            c if PROPERTIES_WHITESPACE.contains(&c) => {
+                let rest = line[idx..].trim_start_matches(PROPERTIES_WHITESPACE);
+                let value = rest
+                    .strip_prefix(['=', ':'])
+                    .map_or(rest, |rest| rest.trim_start_matches(PROPERTIES_WHITESPACE));
+                return (&line[..idx], value);
+            }
+            _ => {}
+        }
+    }
+
+    (line, "")
+}
+
 /// Decode Java properties escapes:
-/// `\uXXXX`, `\t`, `\n`, `\r`, `\f`, and `\<char>` -> `<char>`.
-/// Invalid `\u` escapes are kept as is.
+/// `\uXXXX` (including UTF-16 surrogate pairs), `\t`, `\n`, `\r`, `\f`,
+/// and `\<char>` -> `<char>`.
+/// Invalid `\u` escapes and unpaired surrogates are kept as is.
 fn unescape(input: &str) -> String {
+    /// Read the 4 hex digits of a `\u` escape from the start of `s`.
+    fn hex4(s: &str) -> Option<u32> {
+        let hex = s.get(..4)?;
+        hex.chars()
+            .all(|c| c.is_ascii_hexdigit())
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()
+    }
+
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars();
     while let Some(c) = chars.next() {
@@ -446,17 +561,33 @@ fn unescape(input: &str) -> String {
 
         match chars.next() {
             Some('u') => {
-                match chars
-                    .as_str()
-                    .get(..4)
-                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                    .and_then(char::from_u32)
-                {
-                    Some(code) => {
-                        out.push(code);
-                        chars.nth(3);
+                let rest = chars.as_str();
+                let Some(unit) = hex4(rest) else {
+                    out.push_str("\\u");
+                    continue;
+                };
+
+                if let Some(code) = char::from_u32(unit) {
+                    out.push(code);
+                    chars = rest[4..].chars();
+                    continue;
+                }
+
+                // Surrogate: combine with a following low surrogate escape.
+                let low = rest[4..].strip_prefix("\\u").and_then(hex4).filter(|low| {
+                    (0xD800..0xDC00).contains(&unit) && (0xDC00..0xE000).contains(low)
+                });
+                match low {
+                    Some(low) => {
+                        let code = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+                        out.push(char::from_u32(code).expect("valid surrogate pair"));
+                        chars = rest[10..].chars();
                     }
-                    None => out.push_str("\\u"),
+                    None => {
+                        out.push_str("\\u");
+                        out.push_str(&rest[..4]);
+                        chars = rest[4..].chars();
+                    }
                 }
             }
             Some('t') => out.push('\t'),
@@ -494,6 +625,12 @@ pub struct ChannelMetadata {
 }
 
 impl ChannelMetadata {
+    /// Properties under `prefix`, keyed relative to it.
+    /// See [`property_group`].
+    pub fn property_group(&self, prefix: &str) -> HashMap<&str, &str> {
+        property_group(&self.properties, prefix)
+    }
+
     /// Read the metadata of the current page.
     ///
     /// # Returns
@@ -881,6 +1018,83 @@ mod tests {
     }
 
     #[test]
+    fn property_group_test() {
+        let properties = HashMap::from(
+            [
+                ("a", "0"),
+                ("a.b", "1"),
+                ("a.b.c", "2"),
+                ("a.d", "3"),
+                ("ab.e", "4"),
+            ]
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+        );
+
+        let expected = HashMap::from([("b", "1"), ("b.c", "2"), ("d", "3")]);
+        assert_eq!(property_group(&properties, "a"), expected);
+        assert_eq!(property_group(&properties, "a."), expected);
+        assert_eq!(
+            property_group(&properties, "a.b"),
+            HashMap::from([("c", "2")])
+        );
+        assert!(property_group(&properties, "x").is_empty());
+        assert_eq!(property_group(&properties, "").len(), properties.len());
+    }
+
+    #[test]
+    fn parse_properties_test() {
+        let text = concat!(
+            "# comment\n",
+            "  ! also a comment\n",
+            "\n",
+            "colon : value with  spaces \n",
+            "equals=1\r\n",
+            "space\tvalue\r",
+            "  indented = x\n",
+            "both = : y\n",
+            "empty\n",
+            "escaped\\ key\\:with\\=separators = v\n",
+            "unicode : 159.6 nV/\\u221AHz \\uD83D\\uDE00\n",
+            "escapes = a\\tb\\nc\\\\d\\qe\n",
+            "continued = first, \\\n",
+            "    second, \\\r\n",
+            "\tthird\n",
+            "not\\\\continued = end\\\\\n",
+            "# comment \\\n",
+            "after-comment = z\n",
+            "equals=2\n",
+        );
+
+        let properties = parse_properties(text);
+        let expected = HashMap::from(
+            [
+                ("colon", "value with  spaces "),
+                ("equals", "2"),
+                ("space", "value"),
+                ("indented", "x"),
+                ("both", ": y"),
+                ("empty", ""),
+                ("escaped key:with=separators", "v"),
+                ("unicode", "159.6 nV/\u{221A}Hz \u{1F600}"),
+                ("escapes", "a\tb\nc\\dqe"),
+                ("continued", "first, second, third"),
+                ("not\\continued", "end\\"),
+                ("after-comment", "z"),
+            ]
+            .map(|(key, value)| (key.to_string(), value.to_string())),
+        );
+        assert_eq!(properties, expected);
+    }
+
+    #[test]
+    fn unescape_invalid_test() {
+        assert_eq!(unescape("\\u12"), "\\u12");
+        assert_eq!(unescape("\\uzzzz"), "\\uzzzz");
+        assert_eq!(unescape("\\uD83Dx"), "\\uD83Dx");
+        assert_eq!(unescape("trailing\\"), "trailing\\");
+    }
+
+    #[test]
     fn scan_metadata_test() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/jpk/01.jpk");
         let file = File::open(path).unwrap();
@@ -925,6 +1139,12 @@ mod tests {
                 .map(String::as_str),
             Some("vDeflection")
         );
+
+        let cantilever = metadata.property_group("cantilever-calibration-info");
+        assert_eq!(cantilever.get("amplitude"), Some(&"159.6 nV/\u{221A}Hz"));
+        let instrument = metadata.property_group("metadata.jpkspm.instrument");
+        assert_eq!(instrument.get("controller"), Some(&"vtc2"));
+        assert_eq!(instrument.get("family"), Some(&"spm"));
     }
 
     #[test]
